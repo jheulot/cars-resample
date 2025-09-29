@@ -28,7 +28,13 @@ from setuptools import setup
 
 try:
     ext_modules = [
-        Pybind11Extension("resample", ["cars_resample/lib.cpp"]),
+        Pybind11Extension(
+            "resample",
+            [
+                "cars_resample/lib.cpp"
+            ],
+            extra_compile_args=["-ffast-math"],
+        ),
     ]
 
     setup(
