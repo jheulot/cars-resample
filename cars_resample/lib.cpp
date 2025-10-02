@@ -178,6 +178,8 @@ std::vector<float> gridResampling(const std::vector<double>& sourceVector,
   const long int sizeIn = nbColsIn*nbRowsIn;
   const long int sizeGrid = nbColsGrid*nbRowsGrid;
   const long int sizeOut = nbColsOut*nbRowsOut;
+  const long int gridVectorSize = nbRowsGrid*nbColsGrid*2;
+  
   std::vector<float> targetVector(nbBands*sizeOut, nodata);
 
   double accurateRowIn, accurateColIn;
@@ -209,9 +211,21 @@ std::vector<float> gridResampling(const std::vector<double>& sourceVector,
     accurateColIn /= osP2;
 
     accurateRowIn = gridVector[sizeGrid+kGrid1] * coef1;
-    accurateRowIn += gridVector[sizeGrid+kGrid2] * coef2;
-    accurateRowIn += gridVector[sizeGrid+kGrid3] * coef3;
-    accurateRowIn += gridVector[sizeGrid+kGrid4] * coef4;
+    if(sizeGrid+kGrid2 < gridVectorSize) {
+      accurateRowIn += gridVector[sizeGrid+kGrid2] * coef2;
+    }else {
+      accurateRowIn += gridVector[sizeGrid+kGrid1] * coef2;
+    }
+    if(sizeGrid+kGrid3 < gridVectorSize) {
+      accurateRowIn += gridVector[sizeGrid+kGrid3] * coef3;
+    } else {
+      accurateRowIn += gridVector[sizeGrid+kGrid1] * coef3; 
+    }
+    if(sizeGrid+kGrid4 < gridVectorSize) {
+      accurateRowIn += gridVector[sizeGrid+kGrid4] * coef4;
+    } else{
+      accurateRowIn += gridVector[sizeGrid+kGrid1] * coef4;
+    }
     accurateRowIn /= osP2;
 
     // filter center
