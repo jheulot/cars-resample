@@ -33,7 +33,7 @@ try:
             [
                 "cars_resample/lib.cpp"
             ],
-            extra_compile_args=["-ffast-math"],
+            extra_compile_args=["-ffast-math", "-mavx2"],
         ),
     ]
 

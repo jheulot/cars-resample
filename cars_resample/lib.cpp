@@ -8,6 +8,7 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <immintrin.h> // For AVX2 intrinsics
 
 // -------------
 // pure C++ code
@@ -26,10 +27,26 @@ inline void nearestFiltering(const double accurateRowIn,
 {
   long int filterCenterRow = static_cast<long int>(std::floor(accurateRowIn + 0.5));
   long int filterCenterCol = static_cast<long int>(std::floor(accurateColIn + 0.5));
+
+  __m128i n = _mm_setr_epi32(0,1,2,3);
+  n = _mm_mullo_epi32(n, _mm_set1_epi32(sizeIn));
+  long int kIn = filterCenterRow * nbColsIn + filterCenterCol;
+  __m128i idx = _mm_add_epi32(_mm_set1_epi32(kIn), n);
   
   if (filterCenterRow >= 0 && filterCenterRow < nbRowsIn && filterCenterCol >= 0 && filterCenterCol < nbColsIn) {
-    long int kIn = filterCenterRow * nbColsIn + filterCenterCol;
-    for ( long int b = 0; b < nbBands ; ++b) {
+
+    // for ( long int b = 0; b < nbBands ; ++b) {
+    //   targetVector[kOut+b*sizeOut] = sourceVector[kIn + b*sizeIn];
+    // }
+
+    for ( long int b = 0; b < nbBands/4 ; ++b) {
+      __m128d vec_d = _mm_i32gather_pd(&sourceVector[kIn + (b*8+0) * sizeIn], idx, 8);
+      __m128 vec_f = _mm_cvtpd_ps(vec_d);
+      _mm_storeu_ps(&targetVector[kOut + b*sizeOut], vec_f);
+    }
+
+    // do the remaining bands
+    for ( long int b = nbBands - nbBands%4 ; b < nbBands ; ++b) {
       targetVector[kOut+b*sizeOut] = sourceVector[kIn + b*sizeIn];
     }
   }
@@ -45,7 +62,7 @@ inline double bicubicFilterWeightsCalcul2(double x)
   return x * (x * (-0.5 * x + 2.5) - 4) + 2;
 }
 
-inline std::vector<double> computeBicubicFilterWeights(const double relativeCoord)
+inline void computeBicubicFilterWeights(std::vector<double>& weights, const double relativeCoord)
 {
   // Compute bicubic filter weights
   // w[0]: -2, -1[, w[1]: [-1, 0[, w[2]: [0, 1[, w[3]: [1, 2[
@@ -54,7 +71,6 @@ inline std::vector<double> computeBicubicFilterWeights(const double relativeCoor
   // with a = -0.5
 
   double x;
-  std::vector<double> weights(5);
   // WDL unrool for loop : Normaly values are only between -0.5 & +0.5
   // Specific case are coded separately to avoid useless function calls
   if (relativeCoord < 0 && relativeCoord > -1) {
@@ -95,9 +111,18 @@ inline std::vector<double> computeBicubicFilterWeights(const double relativeCoor
       }
     }
   }
-
-  return weights;
 }
+
+void bicubicFiltering_avx2(const double accurateRowIn,
+                              const double accurateColIn,
+                              const long int nbRowsIn,
+                              const long int nbColsIn,
+                              const long int nbBands,
+                              float* targetVector,
+                              const long int kOut,
+                              const long int sizeOut,
+                              const double* sourceVector,
+                              const long int sizeIn);
 
 inline void bicubicFiltering(const double accurateRowIn,
                               const double accurateColIn,
@@ -123,10 +148,14 @@ inline void bicubicFiltering(const double accurateRowIn,
     relativeRow = accurateRowIn - filterCenterRow;
     relativeCol = accurateColIn - filterCenterCol;
 
-    auto weightsRow = computeBicubicFilterWeights(relativeRow);
-    auto weightsCol = computeBicubicFilterWeights(relativeCol);
+    static std::vector<double> weightsRow(5), weightsCol(5); 
+    computeBicubicFilterWeights(weightsRow, relativeRow);
+    computeBicubicFilterWeights(weightsCol, relativeCol);
     
-    std::vector<double> interpCol(5*nbBands, 0.0);
+    static std::vector<double> interpCol; // static to avoid reallocation
+    // Initialize interpCol to 0
+    interpCol.resize(5 * nbBands);
+    std::fill(interpCol.begin(), interpCol.end(), 0.0);
     
     // interpolation along row direction : input 5x5 => output 5x1
     for (long int b = 0; b < nbBands; ++b) {
@@ -233,7 +262,7 @@ void gridResampling(const double* sourceVector,
 
     // 2. filtering (nearest or bicubic)
      if (bc) {
-      bicubicFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
+      bicubicFiltering_avx2(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
         nbBands, targetVector, kOut, sizeOut, sourceVector, sizeIn);
      } else{
       nearestFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
@@ -272,8 +301,6 @@ void gridResampling(const double* sourceVector,
     }
     os_colA = (oversampling - colAlpha);
   }
-  
-  return targetVector;
 }
 
 // ----------------
@@ -313,14 +340,32 @@ py::array pyGrid(py::array_t<double,
     throw std::runtime_error("interpolator not available");
   }
 
+  // Allocate output NumPy array
+  size_t              ndim    = 3;
+  std::vector<size_t> shape   = { nbBands, nbRowsOut, nbColsOut };
+  std::vector<size_t> strides = { nbRowsOut*nbColsOut*sizeof(float),
+          nbColsOut*sizeof(float),
+          sizeof(float)};
+
+  py::array_t<float> tgtArray(py::buffer_info(nullptr,
+           sizeof(float), 
+           py::format_descriptor<float>::format(),
+           ndim,
+           shape,
+           strides,
+           false  // writeable
+  ));
+  std::fill(tgtArray.mutable_data(), tgtArray.mutable_data() + tgtArray.size(), nodata);
+
   // allocate std::vector (to pass to the C++ function)
   const double* sourceVector = source.data();
   const double* gridVector = grid.data();
   float* tgtVector = tgtArray.mutable_data();
 
   // call pure C++ function
-  auto tgtVector = gridResampling(sourceVector,
+  gridResampling(sourceVector,
           gridVector,
+          tgtVector,
           nbRowsIn,
           nbColsIn,
           nbRowsGrid,
@@ -329,22 +374,10 @@ py::array pyGrid(py::array_t<double,
           oversampling,
           interpolator,
           nodata);
-
-  size_t              ndim    = 3;
-  std::vector<size_t> shape   = { nbBands, nbRowsOut, nbColsOut };
-  std::vector<size_t> strides = { nbRowsOut*nbColsOut*sizeof(float),
-          nbColsOut*sizeof(float),
-          sizeof(float)};
   
   // return 2-D NumPy array, I think here it is ok since the expected argument is
   // a pointer so there is no copy
-  return py::array(py::buffer_info(tgtVector.data(),
-           sizeof(float), 
-           py::format_descriptor<float>::format(),
-           ndim,
-           shape,
-           strides
-           ));
+  return tgtArray;
 }
 
 // wrap as Python module
