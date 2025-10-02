@@ -18,10 +18,10 @@ inline void nearestFiltering(const double accurateRowIn,
                               const long int nbRowsIn,
                               const long int nbColsIn,
                               const long int nbBands,
-                              std::vector<float>& targetVector,
+                              float* targetVector,
                               const long int kOut,
                               const long int sizeOut,
-                              const std::vector<double>& sourceVector,
+                              const double* sourceVector,
                               const long int sizeIn)
 {
   long int filterCenterRow = static_cast<long int>(std::floor(accurateRowIn + 0.5));
@@ -104,10 +104,10 @@ inline void bicubicFiltering(const double accurateRowIn,
                               const long int nbRowsIn,
                               const long int nbColsIn,
                               const long int nbBands,
-                              std::vector<float>& targetVector,
+                              float* targetVector,
                               const long int kOut,
                               const long int sizeOut,
-                              const std::vector<double>& sourceVector,
+                              const double* sourceVector,
                               const long int sizeIn)
 {
 
@@ -161,8 +161,9 @@ inline void bicubicFiltering(const double accurateRowIn,
 }
 
 
-std::vector<float> gridResampling(const std::vector<double>& sourceVector,
-                                  const std::vector<double>& gridVector,
+void gridResampling(const double* sourceVector,
+                                  const double* gridVector,
+                                  float* targetVector,
                                   const long int nbRowsIn,
                                   const long int nbColsIn,
                                   const long int nbRowsGrid,
@@ -179,8 +180,6 @@ std::vector<float> gridResampling(const std::vector<double>& sourceVector,
   const long int sizeGrid = nbColsGrid*nbRowsGrid;
   const long int sizeOut = nbColsOut*nbRowsOut;
   const long int gridVectorSize = nbRowsGrid*nbColsGrid*2;
-  
-  std::vector<float> targetVector(nbBands*sizeOut, nodata);
 
   double accurateRowIn, accurateColIn;
 
@@ -234,10 +233,10 @@ std::vector<float> gridResampling(const std::vector<double>& sourceVector,
 
     // 2. filtering (nearest or bicubic)
      if (bc) {
-    bicubicFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
+      bicubicFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
         nbBands, targetVector, kOut, sizeOut, sourceVector, sizeIn);
      } else{
-    nearestFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
+      nearestFiltering(accurateRowIn, accurateColIn, nbRowsIn, nbColsIn,
         nbBands, targetVector, kOut, sizeOut, sourceVector, sizeIn);
      }
 
@@ -315,18 +314,9 @@ py::array pyGrid(py::array_t<double,
   }
 
   // allocate std::vector (to pass to the C++ function)
-  std::vector<double> sourceVector(source.size());
-  std::vector<double> gridVector(grid.size());
-
-  // copy py::array -> std::vector
-  // Do we need to make a copy here ? Is there something similar
-  // to cython memory view
-  // https://stackoverflow.com/questions/54793539/pybind11-modify-numpy-array-from-c
-  // It seems that passing the py::array by reference should do the job if
-  // there is not conflicting type, however the function pointCloudToDSM needs a double * ptr as
-  // input instead of a std::vector.
-  std::memcpy(sourceVector.data(),source.data(),source.size()*sizeof(double));
-  std::memcpy(gridVector.data(),grid.data(),grid.size()*sizeof(double));
+  const double* sourceVector = source.data();
+  const double* gridVector = grid.data();
+  float* tgtVector = tgtArray.mutable_data();
 
   // call pure C++ function
   auto tgtVector = gridResampling(sourceVector,
